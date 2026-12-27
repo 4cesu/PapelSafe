@@ -33,17 +33,7 @@ fun dateOf(millis: Long) = longDate(Instant.ofEpochMilli(millis).atZone(ZoneId.s
 
 @Composable
 fun MoreScreen() = TabPage("More") {
-    val first = rememberMovable { Look(); MoreExtras() }
-    val second = rememberMovable { YourData(); About() }
-    if (LocalWide.current) {
-        Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            Column(Modifier.weight(1f)) { first() }
-            Column(Modifier.weight(1f)) { second() }
-        }
-    } else {
-        first()
-        second()
-    }
+    TwoColumns({ Look(); MoreExtras() }, { YourData(); About() })
 }
 
 @Composable

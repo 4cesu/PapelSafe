@@ -34,6 +34,9 @@ interface ReminderSource {
 /** Older reminders than this are no longer useful after a phone was off. */
 private val CATCH_UP: Duration = Duration.ofDays(7)
 
+/** The shortest one Android allows without a special permission. */
+private val WINDOW: Duration = Duration.ofMinutes(10)
+
 class Reminders(
     private val context: Context,
     private val source: ReminderSource,
@@ -63,10 +66,17 @@ class Reminders(
         return manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
     }
 
+    /** Two alarms for one moment, because neither is good at both. Whichever comes first does the work, and the other finds nothing to do. */
     private fun setAlarm(at: Instant?) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val intent = ReminderReceiver.alarm(context)
-        if (at == null) alarms.cancel(intent) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), intent)
+        val asleep = ReminderReceiver.alarm(context, 0)
+        val awake = ReminderReceiver.alarm(context, 1)
+        alarms.cancel(asleep)
+        alarms.cancel(awake)
+        if (at == null) return
+        // Also works while the phone sleeps, but Android may take up to an hour.
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), asleep)
+        alarms.setWindow(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), WINDOW.toMillis(), awake)
     }
 
     private fun show(notice: Notice) {
@@ -112,8 +122,8 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        fun alarm(context: Context): PendingIntent = PendingIntent.getBroadcast(
-            context, 0, Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        fun alarm(context: Context, code: Int): PendingIntent = PendingIntent.getBroadcast(
+            context, code, Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }
 }

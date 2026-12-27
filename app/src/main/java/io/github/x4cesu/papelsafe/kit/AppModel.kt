@@ -13,6 +13,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A screen. [id] is the thing to show or edit. Zero means a new one. */
@@ -62,6 +64,7 @@ class AppModel(val container: AppContainer, private val saved: SavedStateHandle)
     private val _messages = Channel<Message>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
     private val busy = AtomicBoolean(false)
+    private val turn = Mutex()
 
     fun say(text: String) {
         _messages.trySend(Message(text))
@@ -75,6 +78,21 @@ class AppModel(val container: AppContainer, private val saved: SavedStateHandle)
         if (!busy.compareAndSet(false, true)) return
         container.scope.launch {
             try {
+                run(onDone, block)
+            } finally {
+                busy.set(false)
+            }
+        }
+    }
+
+    /** Waits for its turn, so quick taps on different things all count. Only for changes that are safe to repeat. */
+    fun inTurn(onDone: () -> Unit = {}, block: suspend () -> Undo?) {
+        container.scope.launch { run(onDone, block) }
+    }
+
+    private suspend fun run(onDone: () -> Unit, block: suspend () -> Undo?) {
+        turn.withLock {
+            try {
                 val undo = block()
                 withContext(Dispatchers.Main) { onDone() }
                 if (undo != null) _messages.send(Message(undo.message, undo))
@@ -85,8 +103,6 @@ class AppModel(val container: AppContainer, private val saved: SavedStateHandle)
             } catch (e: Exception) {
                 Log.e("AppModel", "A change failed", e)
                 say("Something went wrong. Nothing was lost. Please try again.")
-            } finally {
-                busy.set(false)
             }
         }
     }

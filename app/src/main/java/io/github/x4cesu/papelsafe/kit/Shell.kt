@@ -56,7 +56,7 @@ fun AppRoot(container: AppContainer, link: MutableStateFlow<Page?>, onDarkChange
             // Keeps a half-filled form while the lock screen is shown.
             val shell = rememberSaveableStateHolder()
             BoxWithConstraints {
-                CompositionLocalProvider(LocalApp provides app, LocalSettings provides loaded, LocalWide provides (maxWidth >= WIDE_FROM)) {
+                CompositionLocalProvider(LocalApp provides app, LocalSettings provides loaded, LocalWide provides (with(LocalDensity.current) { constraints.maxWidth.toDp() } >= WIDE_FROM)) {
                     Messages {
                         when {
                             loaded.appLock && !unlocked -> LockScreen()
@@ -89,7 +89,10 @@ private fun FollowLinks(links: MutableStateFlow<Page?>) {
     val app = LocalApp.current
     val link by links.collectAsStateWithLifecycle()
     LaunchedEffect(link) {
-        link?.let { app.open(it.route, it.id) }
+        link?.let {
+            // A tab closes the pages on top, and with them what was typed.
+            if (isTab(it.route) && app.beforeBack != null) app.say("Save or leave this page first.") else app.open(it.route, it.id)
+        }
         links.value = null
     }
 }
@@ -140,28 +143,21 @@ private fun MainShell() {
             }
         }
     }
-    val content = rememberMovable { saved.SaveableStateProvider(key) { KitPage(page) } }
-    if (tab == null) {
-        // Messages at the top, because forms have their Save button at the bottom.
-        MessageHost(atTop = true) { Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TOP_AND_SIDES))) { content() } }
-    } else if (LocalWide.current) {
-        Row(Modifier.fillMaxSize()) {
-            SideBar(tab, app::open)
-            MessageHost(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))) {
-                    content()
+    // The page keeps its place, and only the bars around it change. Moving it to another layout can break the screen.
+    val wide = LocalWide.current
+    // Forms have their Save button at the bottom, so their messages come at the top.
+    val atTop = tab == null
+    Row(Modifier.fillMaxSize()) {
+        if (tab != null && wide) SideBar(tab, app::open)
+        Column(Modifier.weight(1f)) {
+            MessageHost(Modifier.weight(1f), atTop, aboveAddButton = !wide && tab?.addRoute != null) {
+                val sides = if (tab != null && wide) WindowInsetsSides.Vertical + WindowInsetsSides.End else TOP_AND_SIDES
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(sides))) {
+                    saved.SaveableStateProvider(key) { KitPage(page) }
+                    if (tab != null && !wide) AddButton(tab, Modifier.align(Alignment.BottomEnd).padding(18.dp))
                 }
             }
-        }
-    } else {
-        Column(Modifier.fillMaxSize()) {
-            MessageHost(Modifier.weight(1f), aboveAddButton = tab.addRoute != null) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TOP_AND_SIDES))) {
-                    content()
-                    AddButton(tab, Modifier.align(Alignment.BottomEnd).padding(18.dp))
-                }
-            }
-            BottomBar(page.route, app::open)
+            if (tab != null && !wide) BottomBar(page.route, app::open)
         }
     }
 }
@@ -230,7 +226,7 @@ private fun Messages(content: @Composable () -> Unit) {
     LaunchedEffect(app) {
         app.messages.collectLatest { message ->
             val result = snackbars.showSnackbar(message.text, message.undo?.let { "Undo" }, duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) message.undo?.let { undo -> app.change { undo.run() } }
+            if (result == SnackbarResult.ActionPerformed) message.undo?.let { undo -> app.inTurn { undo.run(); null } }
         }
     }
     CompositionLocalProvider(LocalSnackbars provides snackbars, content = content)
